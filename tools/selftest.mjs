@@ -1,155 +1,161 @@
-// Deterministic headless tests for the pure simulation in game/src/world.js.
-// Run: node tools/selftest.mjs   (exits non-zero on any failure)
-import {
-  createGame, update, startCharge, releaseCast, tryHook, sellCreel, buyUpgrade,
-  setZone, nextDay, serialize, restore, pickSpecies, rollCatch, zoneUnlocked,
-} from '../game/src/world.js';
-import { SPECIES, ZONES, BAITS, UPGRADES, RARITY, upgradeCost } from '../game/src/data.js';
+// selftest.mjs — node tools/selftest.mjs
+// Audits the pure logic the game runs on: the species table, the bite
+// weights (choices must matter), the fight simulation (reading beats
+// mashing, deterministically), weather/moon/tide, and the economy
+// (a competent angler can relight the lantern; a careless one cannot).
+
 import { makeRng } from '../game/src/rng.js';
+import {
+  SPECIES, ZONES, BAITS, UPGRADES, GOAL_COINS, fishValue, isTrophy, speciesById,
+} from '../game/src/species-data.js';
+import {
+  rollWeather, moonPhase, moonRarity, tideAt, WEATHERS,
+} from '../game/src/weather-and-tides.js';
+import {
+  newCampaign, biteWeights, rollCatch, bankCatch, sellCreel,
+  buyUpgrade, advanceDay, creelValue, hotnessAt,
+} from '../game/src/world-state.js';
+import { startFight, stepFight, tensionShare } from '../game/src/fish-fight.js';
 
-let pass = 0, fail = 0;
-function check(name, cond, detail = '') {
-  if (cond) { pass++; console.log(`  ok  ${name}`); }
-  else { fail++; console.log(`FAIL  ${name} ${detail}`); }
-}
-
-// Play one cast with a sensible policy: charge ~0.7, strike mid-bite-window,
-// reel while tension is safe, ease off in surges. Returns the resulting phase trail.
-function playCast(g) {
-  const seen = new Set();
-  if (!startCharge(g)) return seen;
-  for (let i = 0; i < 90 && g.phase === 'charge'; i++) { update(g, 1 / 60, {}); if (g.power >= 0.72) break; }
-  releaseCast(g);
-  for (let i = 0; i < 60 * 40; i++) {
-    seen.add(g.phase);
-    if (g.phase === 'bite' && g.biteWindow < 0.62) tryHook(g);
-    const hold = g.phase === 'fight' && g.fight.tension < 0.62 && g.fight.surge < 0.55;
-    update(g, 1 / 60, { hold, steer: 0 });
-    if (g.phase === 'caught' || g.phase === 'aim' || g.phase === 'dayend') break;
+let passed = 0;
+let failed = 0;
+function check(name, condition, detail = '') {
+  if (condition) {
+    passed++;
+    console.log(`  ok   ${name}${detail ? ` — ${detail}` : ''}`);
+  } else {
+    failed++;
+    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ''}`);
   }
-  seen.add(g.phase);
-  if (g.phase === 'caught') { g.catchCardT = 0; update(g, 1 / 60, {}); }
-  return seen;
 }
 
-console.log('data sanity');
-check('15 species, all with zones/baits/weights', SPECIES.length === 15 &&
-  SPECIES.every((s) => s.zones.length && BAITS.some((b) => b.id === s.bait) && s.maxW > s.minW && s.coins > 0));
-check('every zone has fish', ZONES.every((z) => SPECIES.some((s) => s.zones.includes(z.id))));
-check('rarity tiers ordered', RARITY.length === 4 && RARITY[3].mult > RARITY[0].mult);
-check('upgrade costs grow', UPGRADES.every((u) => upgradeCost(u, 1) > upgradeCost(u, 0)));
+console.log('species table');
+check('18 species', SPECIES.length === 18);
+check('6 species per zone', ZONES.every((z) => SPECIES.filter((s) => s.zone === z.id).length === 6));
+check('every species has a real bait/depth/behaviour',
+  SPECIES.every((s) => BAITS.some((b) => b.id === s.bait)
+    && ['surface', 'mid', 'deep'].includes(s.depth)
+    && ['calm', 'runner', 'diver', 'thrasher'].includes(s.behaviour)));
+check('weight ranges sane, trophy inside range',
+  SPECIES.every((s) => s.kg[0] > 0 && s.kg[1] > s.kg[0] && s.trophyKg <= s.kg[1]));
+check('cover banner math: 4.62kg Ember Koi = 180c',
+  fishValue(speciesById('ember-koi'), 4.62) === 180 && isTrophy(speciesById('ember-koi'), 4.62),
+  `got ${fishValue(speciesById('ember-koi'), 4.62)}c`);
 
-console.log('rng determinism');
+console.log('choices matter (bite weights)');
 {
-  const a = makeRng(42), b = makeRng(42);
-  check('same seed same stream', [a.next(), a.next(), a.next()].join() === [b.next(), b.next(), b.next()].join());
-}
-
-console.log('full loop simulation (seeded)');
-{
-  const g = createGame(20261213);
-  let caught = 0, snapped = 0, escaped = 0;
-  for (let cast = 0; cast < 14; cast++) {
-    const before = g.totalCaught;
-    const seen = playCast(g);
-    if (g.totalCaught > before) caught++;
-    if (cast === 0) check('cast visits fly/wait/bite/fight', ['fly', 'wait', 'bite', 'fight'].every((p) => seen.has(p)), [...seen].join(','));
-    if (g.phase === 'dayend') break;
-  }
-  check(`sensible policy lands fish (${caught}/14 casts)`, caught >= 6);
-  check('creel holds value', g.creelValue > 0 && g.creelCount === caught, `${g.creelCount} fish ${g.creelValue}c`);
-  check('ledger recorded species', Object.keys(g.ledger).length >= 2);
-  const coinsBefore = g.coins, creel = g.creelValue;
-  const sold = sellCreel(g);
-  check('sell converts creel to coins + lifetime', sold === creel && g.coins === coinsBefore + creel && g.creelValue === 0);
-  void snapped; void escaped;
-}
-
-console.log('determinism: same seed, same day');
-{
-  const run = () => {
-    const g = createGame(777);
-    for (let i = 0; i < 8; i++) playCast(g);
-    return [g.totalCaught, g.creelValue, g.coins, Object.keys(g.ledger).sort().join('|')].join('/');
+  const state = newCampaign(42);
+  state.zoneId = 'shoals';
+  const shareOf = (table, id) => {
+    const total = table.reduce((n, e) => n + e.weight, 0);
+    return table.find((e) => e.species.id === id).weight / total;
   };
-  check('identical outcomes', run() === run(), run());
+  state.depth = 'mid'; state.baitId = 'shrimp';
+  const koiRight = shareOf(biteWeights(state, 846), 'ember-koi');
+  state.depth = 'surface'; state.baitId = 'worm';
+  const koiWrong = shareOf(biteWeights(state, 846), 'ember-koi');
+  check('right depth+bait multiplies koi share >5x', koiRight > koiWrong * 5,
+    `${(koiRight * 100).toFixed(1)}% vs ${(koiWrong * 100).toFixed(1)}%`);
+  state.depth = 'mid'; state.baitId = 'shrimp';
+  const hot = shareOf(biteWeights(state, state.hotSpots[0].x), 'ember-koi');
+  const cold = shareOf(biteWeights(state, 440), 'ember-koi');
+  check('hot spot fattens the rare tail', hot > cold, `${(hot * 100).toFixed(1)}% vs ${(cold * 100).toFixed(1)}%`);
+  check('hotness is 0 in dead water', hotnessAt(state, 440) === 0 || hotnessAt(state, 440) < 0.2);
 }
 
-console.log('fight failure modes');
+console.log('weather, moon, tide');
 {
-  const g = createGame(99);
-  startCharge(g); g.power = 0.8; releaseCast(g);
-  for (let i = 0; i < 60 * 20 && g.phase !== 'fight'; i++) {
-    if (g.phase === 'bite') tryHook(g);
-    update(g, 1 / 60, {});
-  }
-  check('reached fight', g.phase === 'fight');
-  // Never reel: slack escape.
-  for (let i = 0; i < 60 * 12 && g.phase === 'fight'; i++) update(g, 1 / 60, { hold: false });
-  check('slack line loses the fish', g.phase === 'aim' || g.phase === 'dayend', g.phase);
-}
-{
-  const g = createGame(1234);
-  g.upgrades.line = 0;
-  startCharge(g); g.power = 0.9; releaseCast(g);
-  for (let i = 0; i < 60 * 20 && g.phase !== 'fight'; i++) {
-    if (g.phase === 'bite') tryHook(g);
-    update(g, 1 / 60, {});
-  }
-  let snapped = false;
-  for (let i = 0; i < 60 * 20 && g.phase === 'fight'; i++) {
-    update(g, 1 / 60, { hold: true }); // reckless: never ease off
-    if (g.events.some((e) => e.type === 'snap')) snapped = true;
-  }
-  check('reckless reeling snaps or lands quickly', snapped || g.phase !== 'fight', g.phase);
-}
-
-console.log('economy + progression');
-{
-  const g = createGame(5);
-  check('mangrove locked without boat', !zoneUnlocked(g, 1) && setZone(g, 1) === false);
-  g.coins = 1000;
-  const res = buyUpgrade(g, 'boat');
-  check('buy boat lv1', res.ok && g.upgrades.boat === 1 && zoneUnlocked(g, 1));
-  check('can sail to mangrove', setZone(g, 1) === true && g.zone === 1);
-  check('cannot overspend', (() => { g.coins = 1; return buyUpgrade(g, 'rod').ok === false; })());
-  g.coins = 100000;
-  for (let i = 0; i < 6; i++) buyUpgrade(g, 'rod');
-  check('rod caps at max', g.upgrades.rod === 5);
-}
-
-console.log('species selection respects bait/zone');
-{
-  const g = createGame(31337);
-  g.zone = 2; g.bait = 2; g.depth = 2; g.upgrades.boat = 2; g.upgrades.lure = 5;
-  const counts = {};
-  for (let i = 0; i < 4000; i++) { const s = pickSpecies(g); counts[s.id] = (counts[s.id] || 0) + 1; }
-  check('deep+glow favours deep species', (counts['moonfin'] || 0) + (counts['abyss-lamprey'] || 0) > (counts['cinder-sprat'] || 0) * 3,
+  const rng = makeRng(7);
+  const counts = { calm: 0, rain: 0, wind: 0 };
+  for (let i = 0; i < 4000; i++) counts[rollWeather(rng).id]++;
+  check('weather mix ~50/28/22', counts.calm > 1800 && counts.rain > 900 && counts.wind > 700,
     JSON.stringify(counts));
-  check('legendary is rare but possible', (counts['harbor-leviathan'] || 0) > 0 && (counts['harbor-leviathan'] || 0) < 120,
-    String(counts['harbor-leviathan']));
-  const rolled = rollCatch(g, SPECIES[0]);
-  check('rolled weight/value in range', rolled.weight >= SPECIES[0].minW && rolled.weight <= SPECIES[0].maxW && rolled.value >= 2);
+  check('rain hurries bites, wind drifts casts',
+    WEATHERS.rain.biteRate > 1 && WEATHERS.wind.castDrift > 0);
+  check('day 12 is a full moon', moonPhase(12).name === 'Full Moon' && moonPhase(12).fullness === 1);
+  check('full moon lifts Deep rarity only',
+    moonRarity('deep', 12) > 1.8 && moonRarity('shoals', 12) === 1);
+  check('tide turns every 3 casts', tideAt(0).id !== tideAt(3).id && tideAt(12).id === tideAt(0).id);
 }
 
-console.log('contracts + day cycle + save');
+console.log('the fight: reading beats mashing');
+function simulateFight(species, kg, policy, seed) {
+  const rng = makeRng(seed);
+  const fight = startFight(rng, species, kg, { rod: 1, line: 1 });
+  let outcome = null;
+  for (let t = 0; t < 90 && !outcome; t += 1 / 60) {
+    outcome = stepFight(fight, policy(fight), 1 / 60);
+  }
+  return outcome || 'timeout';
+}
 {
-  const g = createGame(2026);
-  check('3 contracts generated', g.contracts.length === 3 && g.contracts.every((c) => c.need > 0 && c.reward > 0));
-  g.castsLeft = 0; g.phase = 'aim';
-  update(g, 1 / 60, {});
-  // checkDayEnd fires via endFight/daylight; force through daylight:
-  g.daylight = 0.001; update(g, 0.1, {});
-  check('day ends when daylight runs out', g.phase === 'dayend', g.phase);
-  const day = g.day;
-  nextDay(g);
-  check('next day resets casts/daylight/contracts', g.day === day + 1 && g.castsLeft > 0 && g.daylight > 0 && g.contracts.length === 3);
-  g.coins = 321; g.ledger = { 'ember-koi': { count: 2, best: 4.2 } }; g.upgrades.boat = 2;
-  const saved = serialize(g);
-  const g2 = createGame(1);
-  check('save round-trips', restore(g2, saved) && g2.coins === 321 && g2.ledger['ember-koi'].count === 2 && g2.upgrades.boat === 2);
-  check('bad save rejected', restore(createGame(1), { v: 99 }) === false);
+  const reader = (f) => f.phase === 'rest' && tensionShare(f) < 0.72;
+  const masher = () => true;
+  const sleeper = () => false;
+  for (const id of ['ember-koi', 'mangrove-pike', 'moon-ray', 'lantern-leviathan']) {
+    const species = speciesById(id);
+    const kg = (species.kg[0] + species.kg[1]) / 2;
+    let readWins = 0;
+    let mashWins = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      if (simulateFight(species, kg, reader, seed * 31) === 'landed') readWins++;
+      if (simulateFight(species, kg, masher, seed * 31) === 'landed') mashWins++;
+    }
+    check(`${species.name}: reader lands most, masher few`,
+      readWins >= 30 && mashWins <= 12, `reader ${readWins}/40, masher ${mashWins}/40`);
+  }
+  check('never reeling loses the fish',
+    simulateFight(speciesById('sun-perch'), 0.7, sleeper, 5) === 'escaped');
+  const a = simulateFight(speciesById('ember-koi'), 4.62, reader, 99);
+  const b = simulateFight(speciesById('ember-koi'), 4.62, reader, 99);
+  check('fight sim is deterministic', a === b, a);
 }
 
-console.log(`\nselftest: ${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+console.log('economy: the lantern is reachable, not given');
+{
+  // A competent angler: fishes the right band/bait per zone rotation,
+  // lands what the reader policy lands, sells nightly, upgrades greedily.
+  const rng = makeRng(20261214);
+  const state = newCampaign(20261214);
+  const reader = (f) => f.phase === 'rest' && tensionShare(f) < 0.72;
+  let days = 0;
+  while (!state.won && days < 40) {
+    days++;
+    const zonePlan = [
+      { zoneId: 'shoals', depth: 'mid', baitId: 'shrimp' },
+      { zoneId: 'mangrove', depth: 'surface', baitId: 'lure' },
+      { zoneId: 'deep', depth: 'deep', baitId: 'lure' },
+    ][days % 3];
+    Object.assign(state, zonePlan);
+    while (state.castsLeft > 0) {
+      state.castsLeft--;
+      state.castsToday++;
+      const landingX = state.hotSpots[0].x;
+      const { species, kg } = rollCatch(rng, state, landingX);
+      const fight = startFight(rng, species, kg, state.gear);
+      let outcome = null;
+      for (let t = 0; t < 90 && !outcome; t += 1 / 60) {
+        outcome = stepFight(fight, reader(fight), 1 / 60);
+      }
+      if (outcome === 'landed') bankCatch(state, species, kg, rng() < 0.5);
+    }
+    advanceDay(state, rng);
+    for (const upgrade of UPGRADES) buyUpgrade(state, upgrade.id);
+  }
+  check(`competent angler relights the lantern within 40 days`,
+    state.won, `won on day ${days}, earned ${state.totalEarned}c, caught ${state.caughtTotal}`);
+  check('goal is 2500c', GOAL_COINS === 2500);
+
+  const broke = newCampaign(1);
+  broke.coins = 10;
+  check('cannot buy what you cannot afford', buyUpgrade(broke, 'rod') === false && broke.coins === 10);
+  const seller = newCampaign(2);
+  bankCatch(seller, speciesById('sun-perch'), 0.8, false);
+  const before = creelValue(seller);
+  const sold = sellCreel(seller);
+  check('selling pays the creel value and empties it',
+    sold.fishCoins === before && seller.creel.length === 0);
+}
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed === 0 ? 0 : 1);
