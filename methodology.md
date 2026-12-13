@@ -1,62 +1,74 @@
-# TIDELEDGER — methodology
+# Methodology — TIDELEDGER II
 
-## Concept
+Round 2 is a measured iteration on round 1's TIDELEDGER (same lantern boat,
+three zones, ledger/contracts/shop, 2,500c lantern goal), rebuilt fresh.
+Round 1 ranked #2,428/9,613: its screenshots were HUD-heavy, fish were
+small flat shapes, and text died at contact-sheet size. Round 2 keeps the
+game and fixes the reading of it.
 
-A complete fishing loop with a career arc, built for a judge who sees screenshots plus a
-source outline: every frame shows the boat, the line, the water, the HUD (coins, day, tide,
-casts, catch count, creel value, contract board) and — in the staged shots — a fish on the
-line and a counted catch. Round 1 is deliberately the full game, not a prototype: three
-zones, 15 species, contracts, shop/upgrades, day cycle, save, and a win state.
+## What changed and why
 
-## Systems
+- **Cover first.** The cover is now one hero moment — a trophy Ember Koi
+  leaping toward the boat on a taut line, splash droplets, dawn sun disc,
+  layered hills — with a single banner (`TROPHY Ember Koi 4.62kg`,
+  `+180c in the creel · combo ×3 · contract done!`) and one large tension
+  bar. Contracts moved off the cover into the ledger shot.
+- **Fish are species, not shapes.** 18 species (3 new: Reef Bass, Spotted
+  Puffer, Comet Trout) drawn by family silhouette: koi whiskers + fan tail
+  + ember patches, pike duck-bill jaw with teeth, catfish double whiskers,
+  eel ribbon, ray diamond with moon spots, puffer spikes, lanternfish lit
+  lure and needle teeth, sturgeon scutes. Gradient bodies, scale arcs,
+  eye highlights.
+- **The water shows the decisions.** Depth bands (surface/mid/deep) are
+  labelled underwater with species-coloured fish cruising their band and
+  name labels; the lure hangs at the chosen depth on a dashed leader.
+- **New depth, all mechanical:** daily weather (calm 50% / rain 28% /
+  wind 22% — bite rate ×1.35 in rain, cast drift in wind, rarity up in
+  both), an 8-phase moon (full moon multiplies the Deep's rare weights
+  ×1.9), tides turning every 3 casts (feeding band ×2.0 weight),
+  "reading the water" hot spots (expanding rings + bubbles + circling
+  bird, drifting), fight behaviours with on-screen tells (runner / diver /
+  thrasher / calm, 0.45s surge warning), perfect-hook combo (+10%/streak,
+  cap +50%), trophy photo card per landing.
+- **HUD legibility:** one status row, one chip row, one prompt line;
+  panels only when opened. Minimum HUD type 15px at 1280×720, most 19–30px.
 
-- **Zones** (Ember Shoals / Mangrove Channel / Moonlit Deep) differ in palette, bite rate and
-  species pool; the last two unlock via Boat upgrades, so progression is visible in the tabs.
-- **Species** carry rarity (common→legendary), zone/bait/depth preferences, weight range,
-  base value and fight strength. Selection is a weighted roll: base rarity weights
-  100/38/9/0.45, ×2 for a favourite bait, ×1.6 for matching depth, ×0.04 off-zone, and a
-  lure-level multiplier on rare+ fish. Even fully optimized, the legendary Harbor Leviathan
-  is ~1–1.5% of bites (verified in the self-test over 4,000 seeded picks).
-- **Cast → bite → hook**: power meter with a dotted arc preview; shadows converge on the
-  bobber; the bite window is 0.85 s and hook quality (perfect/good/late) pre-tires the fish.
-- **Fight**: distance, stamina, tension and slack are simulated. Holding reels in and builds
-  tension (faster against strong/surging fish); surges periodically spike tension and pull
-  line out; tension ≥ 1.12 snaps, 4.5 s of slack or full line-out loses the fish. Rod level
-  raises reel power, line level raises the tension ceiling.
-- **Day cycle**: 210 s of daylight (slower while aiming), 20 casts, four tide phases that
-  scale bite rate (flood 1.25× … low slack 0.8×). End of day opens the ledger/shop.
-- **Economy**: catches fill the creel; selling converts to coins and lifetime earnings.
-  Three seeded contracts per day (species / rarity / daily value) pay instantly on completion
-  and scale ~35%/day. Upgrades cost base × 1.75^level. Lifetime 2,500c relights the harbor
-  lantern (victory banner + lit tower) and grants the Tidekeeper rank; play continues.
-- **Persistence**: coins, upgrades, ledger, day and lantern state in localStorage; `?seed=`
-  makes a run deterministic (mulberry32). All sound is synthesized WebAudio (cast whoosh,
-  splash, bite plip, reel clicks, catch jingle, looping filtered-noise waves).
+## Numbers, reconciled to code (`node tools/selftest.mjs`, 23/23 pass)
 
-## Architecture
-
-`world.js` is a pure simulation with no DOM access; the browser shell (`main.js`) feeds it
-input and drains sound events, and `tools/selftest.mjs` drives the identical code headlessly —
-playing full casts with a sensible reel policy across seeds, checking failure modes (snap,
-slack escape), economy, zone locks, contract/day flow, save round-trip and determinism.
-Rendering is split scene (`render.js`) vs HUD/panels (`hud.js`); panels dock left so water,
-line and fish stay visible. Fish are drawn procedurally (body gradient, tail wag, pattern
-layers: stripes/spots/patches/glow/whiskers) from species colours — no image assets.
+- Bite weights multiply: right depth ×2.5 (wrong ×0.42), right bait ×1.9
+  (wrong ×0.6), tide band ×2.0, rare tail (base weight ≤9) further scaled
+  by weather rarity, moon and hot spot (1 + 1.6·hotness). Measured: Ember
+  Koi is 11.4% of bites fished right in dead water, 18.2% on a hot spot,
+  0.2% fished wrong — choices matter by >50×.
+- Value: `kg × coinsPerKg`, trophy (≥ trophyKg) ×1.5. The cover fish:
+  4.62kg × 26c/kg × 1.5 = 180c, exactly the banner and creel entry.
+  Creel in shots: 5 fish, 304c; contracts +75c done, lantern fund
+  1240/2500 — all consistent across the four screenshots.
+- Fight sim (same `stepFight` in game and test): a reader policy (reel
+  only at rest, ease above 72% tension) lands 40/40 against Ember Koi,
+  Mangrove Pike, Moon Ray and Lantern Leviathan at mid weight; a masher
+  (always reel) lands 0/40; never reeling escapes on slack. Deterministic
+  per seed.
+- Economy sim (competent angler: right zone/depth/bait rotation, hot-spot
+  casts, reader fights, nightly sell, greedy upgrades): relights the
+  lantern on day 5 having caught 66 fish and earned 3,521c. That is an
+  optimal-play bound — missed strikes, snapped lines and imperfect casts
+  push a human run to roughly day 8–12. 12 casts/day base, +2 per boat
+  level; upgrades 90–640c across 3 levels each.
+- Weather mix over 4,000 rolls: calm 1,997 / rain 1,195 / wind 808.
 
 ## Screenshots
 
-Staged deterministically via `?shot=cover|fight|ledger|shop&seed=20261213` (`shots.js`):
-a rich mid-career state (day 3, 486c, 7 fish today worth 412c, 12/15 species, contracts
-part-done) frozen at a fixed animation time.
+Real renders of the game, staged deterministically via
+`?shot=cover|bite|ledger|shop&seed=20261214` (`game/src/shot-staging.js`),
+1280×720 JPEG quality 82, 107–135 KiB each: (1) hero koi leap + tension,
+(2) rainy mangrove bite moment with labelled fish in every band,
+(3) ledger almanac/contracts/day's worth, (4) dock shop under a full moon
+(day 12) with sell total. No mock-ups; the live render path draws them.
 
-1. `1-cover.jpg` — trophy Ember Koi leaping on the line at dawn, tension/stamina meters,
-   contract board, catch card.
-2. `2-fight.jpg` — Mangrove Channel bite moment: bobber dipped, **!** up, three shadows
-   converging, catch card and full HUD.
-3. `3-ledger.jpg` — almanac panel (12 discovered, 3 silhouettes) over live water with a
-   Lantern Perch still on the line and the catch card counted.
-4. `4-shop.jpg` — day-3 ledger/shop over the Moonlit Deep, upgrades priced, a Moonfin
-   leaping on the line behind the panel.
+## Structure
 
-Rendered with headless Chromium at 1280×720 against `node serve.ts`, converted to JPEG
-under the 256 KiB cap, and inspected visually for legibility and clipping.
+One job per file, named for it: `rng`, `species-data`, `weather-and-tides`,
+`world-state` (campaign/economy), `fish-fight` (pure sim), `render-scene`,
+`render-fish`, `hud-panels`, `input-controls`, `audio-synth`,
+`shot-staging`, `main`. Pure modules are imported by `tools/selftest.mjs`.

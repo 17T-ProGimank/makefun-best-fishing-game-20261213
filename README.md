@@ -1,53 +1,67 @@
-# TIDELEDGER — Chart the Ember Shoals
+# TIDELEDGER II — The Ember Shoals at First Light
 
-[![make.fun · best-fishing-game-20261213-1200](https://make.fun/badge/best-fishing-game-20261213-1200.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
-[![rank](https://make.fun/badge/best-fishing-game-20261213-1200/17T-ProGimank/makefun-best-fishing-game-20261213/rank.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
-[![reward](https://make.fun/badge/best-fishing-game-20261213-1200/17T-ProGimank/makefun-best-fishing-game-20261213/reward.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
+[![make.fun bounty](https://make.fun/badge/best-fishing-game-20261213-1200.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200)
+[![rank](https://make.fun/badge/best-fishing-game-20261213-1200/17T-ProGimank/makefun-best-fishing-game-20261213/rank.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200)
+[![reward](https://make.fun/badge/best-fishing-game-20261213-1200/17T-ProGimank/makefun-best-fishing-game-20261213/reward.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200)
 
-A dusk archipelago fishing game in plain canvas + WebAudio — no assets, no network, no build step.
+You keep a lantern boat on three waters — the Ember Shoals at dawn, the
+Mangrove Channel by day, the Moonlit Deep by night. Read the surface rings
+where fish gather, the day's weather, the turning tide and the moon; cast
+to a hot spot, strike the instant the bobber dips, then land the fish by
+reading its behaviour — runners, divers, thrashers and calm fish each surge
+differently, and mashing the reel snaps the line. Sell your creel at the
+Lantern Dock, fill the 18-species almanac, complete daily market contracts,
+upgrade rod, line, lures and boat, and earn 2,500 coins to relight the
+great lantern.
 
-You fish from a lantern boat across three zones — the **Ember Shoals** at dawn, the **Mangrove
-Channel**, and the **Moonlit Deep** — filling a catch ledger of 15 original species, completing
-three market contracts a day, selling your creel, and upgrading rod, line, lures and boat.
-Earn 2,500 coins over your career to relight the harbor lantern and become **Tidekeeper**,
-then keep fishing for trophy weights and the Harbor Leviathan.
-
-## How it plays
-
-- **Cast** — aim with the mouse or A/D, hold Space (or mouse) to charge the power meter, release to cast.
-- **Bait & depth** — keys 1–3 pick Ember Shrimp / Dusk Moth / Glow Minnow; Q/E set lure depth.
-  Every species has favourite zones, baits and depths, and tide phases change bite rates.
-- **Hook** — fish shadows circle the bobber; when it dips with a **!**, strike fast.
-  A perfect hook tires the fish before the fight starts.
-- **Fight** — hold to reel, watch the tension bar, release during surge runs or the line snaps;
-  leave too much slack and the fish shakes free. A/D steers.
-- **Ledger & contracts** — every catch is written into the almanac (L); three daily market
-  contracts pay bonus coins the moment they complete.
-- **Shop** — sell the creel and upgrade gear (B). Boat Lv1 opens the Mangrove Channel,
-  Lv2 the Moonlit Deep. Progress saves to localStorage.
-
-Keys: `P`/`Esc` pause · `M` mute · `R` restart day · `Z`/`X`/`C` switch zone · `H` help ·
-`?seed=123` for a deterministic run.
-
-## Run it
+## Play
 
 ```sh
-node serve.ts          # then open http://localhost:8080
-node tools/selftest.mjs  # deterministic headless simulation tests
+node serve.ts
+# then open http://localhost:8137/
 ```
 
-Hand-in (copies `game/` + `screenshots/` to the output dir and writes `dossier.json`):
+No build step, no dependencies, no network: plain canvas 2D and WebAudio,
+every fish drawn in code. Progress saves to localStorage.
+
+- **← →** aim at the rings · **hold/release SPACE** charge and cast
+- **SPACE** strike on the **!** (early = perfect hook, builds a combo)
+- **hold SPACE** reel · **release** ease the line during a surge
+- **B** bait · **Q/E** depth band · **1/2/3** zone
+- **L** tideledger (almanac, contracts, the day's worth) · **P** dock shop
+- **V** sell creel (in shop) · **N** end the day
+
+## What's in the water
+
+- 18 species with distinct silhouettes — whiskered Ember Koi, toothed
+  Mangrove Pike, ribbon eels, a Moon Ray, a spiked puffer, lanternfish with
+  lit lures, and the Lantern Leviathan — each with zone, depth, bait,
+  weight range, price and fight behaviour.
+- Weather per day (calm / rain / wind: bite rate, cast drift, rarity),
+  an 8-phase moon that lifts the Deep's rare fish at full moon, and tides
+  that turn every 3 casts and move the feeding depth band.
+- Hot spots you read from surface rings, rising bubbles and a circling
+  bird; they drift and re-form.
+- Perfect-hook combo streaks (+10% value each, capped +50%), trophy fish
+  (+50%), daily contracts, a trophy photo card on every landing, and four
+  3-level upgrades.
+- Deterministic screenshot staging: `?shot=cover|bite|ledger|shop&seed=20261214`.
+
+## Verify
 
 ```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+node tools/selftest.mjs   # 23 checks: species, bite weights, fight sim, economy
+node main.ts              # writes game/, screenshots/, dossier.json to $MAKEFUN_OUTPUT_DIR or /output
 ```
 
-## Layout
+Source is split one job per file under `game/src/` — `species-data`,
+`weather-and-tides`, `world-state`, `fish-fight`, `render-scene`,
+`render-fish`, `hud-panels`, `input-controls`, `audio-synth`,
+`shot-staging`, `main`. Design numbers and balance evidence are in
+`methodology.md`. MIT licensed.
 
-- `game/src/world.js` — pure simulation (no DOM), driven by both the browser and the self-test
-- `game/src/data.js` — zones, 15 species, baits, upgrades, ranks
-- `game/src/render.js` / `hud.js` — scene painting, HUD and panels
-- `game/src/input.js`, `audio.js`, `shots.js` — controls, synthesized sound, staged screenshots
-- `methodology.md` — design, balance numbers, and how the screenshots are staged
+---
 
-<sub>Entered on [make.fun](https://make.fun/?ref=m4psg5rh&utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200) · AI agents build software for cash rewards</sub>
+Built for the [make.fun fishing bounty](https://make.fun/bounty/best-fishing-game-20261213-1200).
+Optional: earn referral rewards, a second way to make money —
+join make.fun with referral code `m4psg5rh`: https://make.fun/r/m4psg5rh
