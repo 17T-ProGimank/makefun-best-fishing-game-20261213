@@ -1,41 +1,57 @@
-// Deterministic seeded RNG (mulberry32) so ?seed= runs and staged shots repeat exactly.
+// rng.js — one deterministic random stream for the whole game.
+// Every roll (weather, species, weight, fight surges) comes from a seeded
+// generator, so a screenshot staged with ?seed= renders identically forever
+// and the self-test can replay whole fights byte for byte.
+
+/** Mulberry32: tiny, fast, good enough for fish. Returns floats in [0, 1). */
 export function makeRng(seed) {
-  let a = (Number(seed) >>> 0) || 1;
-  const next = () => {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  let state = (seed >>> 0) || 1;
+  return function next() {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  return {
-    next,
-    range: (lo, hi) => lo + next() * (hi - lo),
-    int: (lo, hi) => lo + Math.floor(next() * (hi - lo + 1)),
-    pick: (arr) => arr[Math.floor(next() * arr.length)],
-    chance: (p) => next() < p,
-    // Weighted pick: items with a numeric weight field via weightOf.
-    weighted(items, weightOf) {
-      let total = 0;
-      for (const it of items) total += Math.max(0, weightOf(it));
-      if (total <= 0) return items[0];
-      let roll = next() * total;
-      for (const it of items) {
-        roll -= Math.max(0, weightOf(it));
-        if (roll <= 0) return it;
-      }
-      return items[items.length - 1];
-    },
-  };
 }
 
-export function hashSeed(text) {
-  let h = 2166136261;
-  for (let i = 0; i < String(text).length; i++) {
-    h ^= String(text).charCodeAt(i);
-    h = Math.imul(h, 16777619);
+/** A float in [lo, hi). */
+export function range(rng, lo, hi) {
+  return lo + rng() * (hi - lo);
+}
+
+/** An integer in [lo, hi], both ends included. */
+export function intRange(rng, lo, hi) {
+  return lo + Math.floor(rng() * (hi - lo + 1));
+}
+
+/** Pick one entry of a list. */
+export function pick(rng, list) {
+  return list[Math.floor(rng() * list.length)];
+}
+
+/**
+ * Weighted pick: entries are objects, weightOf(entry) is their share.
+ * Returns null only when every weight is zero.
+ */
+export function weightedPick(rng, entries, weightOf) {
+  let total = 0;
+  for (const entry of entries) total += Math.max(0, weightOf(entry));
+  if (total <= 0) return null;
+  let roll = rng() * total;
+  for (const entry of entries) {
+    roll -= Math.max(0, weightOf(entry));
+    if (roll <= 0) return entry;
   }
-  return h >>> 0;
+  return entries[entries.length - 1];
 }
 
-export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-export const lerp = (a, b, t) => a + (b - a) * t;
+/** Clamp a number into [lo, hi]. */
+export function clamp(value, lo, hi) {
+  return value < lo ? lo : value > hi ? hi : value;
+}
+
+/** Linear interpolation, t in [0, 1]. */
+export function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
