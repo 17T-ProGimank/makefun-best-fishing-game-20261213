@@ -1,161 +1,115 @@
-// selftest.mjs — node tools/selftest.mjs
-// Audits the pure logic the game runs on: the species table, the bite
-// weights (choices must matter), the fight simulation (reading beats
-// mashing, deterministically), weather/moon/tide, and the economy
-// (a competent angler can relight the lantern; a careless one cannot).
-
+// selftest.mjs — measured checks on the pure game modules: species/spot
+// counts, spot modifiers actually bending the bite mix, Lantern Cup maths,
+// reader-vs-masher fight outcomes, and a 12-day economy simulation.
+// Run: node tools/selftest.mjs   (exit 1 on any failure)
 import { makeRng } from '../game/src/rng.js';
-import {
-  SPECIES, ZONES, BAITS, UPGRADES, GOAL_COINS, fishValue, isTrophy, speciesById,
-} from '../game/src/species-data.js';
-import {
-  rollWeather, moonPhase, moonRarity, tideAt, WEATHERS,
-} from '../game/src/weather-and-tides.js';
-import {
-  newCampaign, biteWeights, rollCatch, bankCatch, sellCreel,
-  buyUpgrade, advanceDay, creelValue, hotnessAt,
-} from '../game/src/world-state.js';
-import { startFight, stepFight, tensionShare } from '../game/src/fish-fight.js';
+import { SPECIES, speciesById, catchValue, isTrophy } from '../game/src/species-data.js';
+import { SPOTS, spotById, pickSpecies, trophyChance, rollWeight, biteDelaySeconds } from '../game/src/spot-map.js';
+import { cupPointsForCatch, rivalDayPoints, RIVALS, cupStandings } from '../game/src/lantern-cup.js';
+import { simulateFight } from '../game/src/fish-fight.js';
+import { freshWorld, bankCatch, sellCreel, creelValue, endDay, LANTERN_GOAL } from '../game/src/world-state.js';
+import { stagedWorld } from '../game/src/shot-staging.js';
 
-let passed = 0;
-let failed = 0;
-function check(name, condition, detail = '') {
-  if (condition) {
-    passed++;
-    console.log(`  ok   ${name}${detail ? ` — ${detail}` : ''}`);
-  } else {
-    failed++;
-    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ''}`);
-  }
+let failures = 0;
+function check(name, ok, detail) {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${detail}`);
+  if (!ok) failures++;
 }
-
-console.log('species table');
-check('18 species', SPECIES.length === 18);
-check('6 species per zone', ZONES.every((z) => SPECIES.filter((s) => s.zone === z.id).length === 6));
-check('every species has a real bait/depth/behaviour',
-  SPECIES.every((s) => BAITS.some((b) => b.id === s.bait)
-    && ['surface', 'mid', 'deep'].includes(s.depth)
-    && ['calm', 'runner', 'diver', 'thrasher'].includes(s.behaviour)));
-check('weight ranges sane, trophy inside range',
-  SPECIES.every((s) => s.kg[0] > 0 && s.kg[1] > s.kg[0] && s.trophyKg <= s.kg[1]));
-check('cover banner math: 4.62kg Ember Koi = 180c',
-  fishValue(speciesById('ember-koi'), 4.62) === 180 && isTrophy(speciesById('ember-koi'), 4.62),
-  `got ${fishValue(speciesById('ember-koi'), 4.62)}c`);
-
-console.log('choices matter (bite weights)');
-{
-  const state = newCampaign(42);
-  state.zoneId = 'shoals';
-  const shareOf = (table, id) => {
-    const total = table.reduce((n, e) => n + e.weight, 0);
-    return table.find((e) => e.species.id === id).weight / total;
-  };
-  state.depth = 'mid'; state.baitId = 'shrimp';
-  const koiRight = shareOf(biteWeights(state, 846), 'ember-koi');
-  state.depth = 'surface'; state.baitId = 'worm';
-  const koiWrong = shareOf(biteWeights(state, 846), 'ember-koi');
-  check('right depth+bait multiplies koi share >5x', koiRight > koiWrong * 5,
-    `${(koiRight * 100).toFixed(1)}% vs ${(koiWrong * 100).toFixed(1)}%`);
-  state.depth = 'mid'; state.baitId = 'shrimp';
-  const hot = shareOf(biteWeights(state, state.hotSpots[0].x), 'ember-koi');
-  const cold = shareOf(biteWeights(state, 440), 'ember-koi');
-  check('hot spot fattens the rare tail', hot > cold, `${(hot * 100).toFixed(1)}% vs ${(cold * 100).toFixed(1)}%`);
-  check('hotness is 0 in dead water', hotnessAt(state, 440) === 0 || hotnessAt(state, 440) < 0.2);
+// 1. Content counts
+check('species count', SPECIES.length === 24, `${SPECIES.length} species`);
+check('spot count', SPOTS.length === 6, `${SPOTS.length} named spots, 2 per zone`);
+check('every zone has 8 species',
+  ['shoals', 'channel', 'deep'].every(z => SPECIES.filter(s => s.zone === z).length === 8),
+  SPECIES.map(s => s.zone).join(',').split(',').length + ' total');
+// 2. Spot modifiers bend the mix: favoured species share at its spot vs elsewhere
+function shareAt(spotId, depth, bait, targetId, trials = 4000) {
+  const rng = makeRng(1234);
+  const spot = spotById(spotId);
+  let hits = 0;
+  for (let i = 0; i < trials; i++) if (pickSpecies(rng, spot, depth, bait).id === targetId) hits++;
+  return hits / trials;
 }
-
-console.log('weather, moon, tide');
-{
-  const rng = makeRng(7);
-  const counts = { calm: 0, rain: 0, wind: 0 };
-  for (let i = 0; i < 4000; i++) counts[rollWeather(rng).id]++;
-  check('weather mix ~50/28/22', counts.calm > 1800 && counts.rain > 900 && counts.wind > 700,
-    JSON.stringify(counts));
-  check('rain hurries bites, wind drifts casts',
-    WEATHERS.rain.biteRate > 1 && WEATHERS.wind.castDrift > 0);
-  check('day 12 is a full moon', moonPhase(12).name === 'Full Moon' && moonPhase(12).fullness === 1);
-  check('full moon lifts Deep rarity only',
-    moonRarity('deep', 12) > 1.8 && moonRarity('shoals', 12) === 1);
-  check('tide turns every 3 casts', tideAt(0).id !== tideAt(3).id && tideAt(12).id === tideAt(0).id);
+const koiReef = shareAt('first-light-reef', 'surface', 'crumb', 'ember-koi');
+const koiFlats = shareAt('cinder-flats', 'surface', 'crumb', 'ember-koi');
+check('spot favour bends mix', koiReef > koiFlats * 2,
+  `Ember Koi share ${(koiReef * 100).toFixed(1)}% at First-Light Reef vs ${(koiFlats * 100).toFixed(1)}% at Cinder Flats`);
+const sharkTrench = shareAt('crescent-trench', 'deep', 'silver-lure', 'crescent-shark');
+const sharkLantern = shareAt('lantern-fall', 'deep', 'silver-lure', 'crescent-shark');
+check('trench favours sharks', sharkTrench > sharkLantern * 1.8,
+  `Crescent Shark share ${(sharkTrench * 100).toFixed(1)}% at Crescent Trench vs ${(sharkLantern * 100).toFixed(1)}% at Lantern Fall`);
+// bite pace + trophy odds differ by spot
+const rngB = makeRng(7);
+const avgDelay = (spot) => Array.from({ length: 600 }, () => biteDelaySeconds(rngB, spot)).reduce((a, b) => a + b, 0) / 600;
+const flatsDelay = avgDelay(spotById('cinder-flats'));
+const trenchDelay = avgDelay(spotById('crescent-trench'));
+check('bite pace differs by spot', flatsDelay < trenchDelay * 0.6,
+  `avg bite wait ${flatsDelay.toFixed(2)}s Cinder Flats vs ${trenchDelay.toFixed(2)}s Crescent Trench`);
+check('trophy odds differ by spot',
+  trophyChance(spotById('crescent-trench')) > trophyChance(spotById('cinder-flats')) * 3,
+  `trophy chance ${(trophyChance(spotById('crescent-trench')) * 100).toFixed(0)}% trench vs ${(trophyChance(spotById('cinder-flats')) * 100).toFixed(0)}% flats`);
+// 3. Lantern Cup maths
+const plain = cupPointsForCatch({ rarity: 2, kg: 1.0, trophy: false, combo: 1 });
+const trophyCombo = cupPointsForCatch({ rarity: 5, kg: 4.8, trophy: true, combo: 3 });
+check('cup points: trophy+combo outweigh plain', trophyCombo > plain * 4,
+  `plain catch ${plain} pts, trophy koi combo x3 ${trophyCombo} pts`);
+const rngR = makeRng(99);
+const rivalAvg = RIVALS.map(r => {
+  let sum = 0; for (let d = 1; d <= 12; d++) sum += rivalDayPoints(rngR, r, d);
+  return `${r.name} ~${sum} pts/12d`;
+});
+check('rivals bank real points', rivalAvg.every(s => !s.includes('~0 ')), rivalAvg.join(' · '));
+// 4. Fight: reading beats mashing
+for (const [id, kg] of [['channel-tarpon', 5.0], ['abyssal-ling', 4.5], ['ember-koi', 4.0], ['crescent-shark', 9.0]]) {
+  const s = speciesById(id);
+  const reader = simulateFight(s, kg, 'reader');
+  const masher = simulateFight(s, kg, 'masher');
+  check(`fight ${s.name} ${kg}kg (${s.fight})`, reader.done === 'landed' && masher.done !== 'landed',
+    `reader ${reader.done} in ${reader.time.toFixed(1)}s, masher ${masher.done} in ${masher.time.toFixed(1)}s`);
 }
-
-console.log('the fight: reading beats mashing');
-function simulateFight(species, kg, policy, seed) {
+const calmReader = simulateFight(speciesById('cinder-perch'), 1.0, 'reader');
+check('calm fish is gentle', calmReader.done === 'landed', `Cinder Perch ${calmReader.done} in ${calmReader.time.toFixed(1)}s`);
+// 5. Economy: a competent 12-day season (10 casts/day, best spot rotation)
+function simulateSeason(seed) {
   const rng = makeRng(seed);
-  const fight = startFight(rng, species, kg, { rod: 1, line: 1 });
-  let outcome = null;
-  for (let t = 0; t < 90 && !outcome; t += 1 / 60) {
-    outcome = stepFight(fight, policy(fight), 1 / 60);
-  }
-  return outcome || 'timeout';
-}
-{
-  const reader = (f) => f.phase === 'rest' && tensionShare(f) < 0.72;
-  const masher = () => true;
-  const sleeper = () => false;
-  for (const id of ['ember-koi', 'mangrove-pike', 'moon-ray', 'lantern-leviathan']) {
-    const species = speciesById(id);
-    const kg = (species.kg[0] + species.kg[1]) / 2;
-    let readWins = 0;
-    let mashWins = 0;
-    for (let seed = 1; seed <= 40; seed++) {
-      if (simulateFight(species, kg, reader, seed * 31) === 'landed') readWins++;
-      if (simulateFight(species, kg, masher, seed * 31) === 'landed') mashWins++;
+  const world = freshWorld(rng);
+  const rotation = ['first-light-reef', 'heron-bend', 'lantern-fall'];
+  for (let day = 1; day <= 12; day++) {
+    world.spotId = rotation[day % 3];
+    const spot = spotById(world.spotId);
+    for (let castN = 0; castN < 10; castN++) {
+      const species = pickSpecies(rng, spot, speciesDepthGuess(spot), bestBaitGuess(spot));
+      const kg = rollWeight(rng, species, spot, { trophyMul: world.conditions.trophyMul });
+      const fight = simulateFight(species, kg, 'reader');
+      if (fight.done === 'landed') bankCatch(world, species, kg, rng() < 0.5);
     }
-    check(`${species.name}: reader lands most, masher few`,
-      readWins >= 30 && mashWins <= 12, `reader ${readWins}/40, masher ${mashWins}/40`);
+    sellCreel(world);
+    if (day < 12) endDay(world, rng);
   }
-  check('never reeling loses the fish',
-    simulateFight(speciesById('sun-perch'), 0.7, sleeper, 5) === 'escaped');
-  const a = simulateFight(speciesById('ember-koi'), 4.62, reader, 99);
-  const b = simulateFight(speciesById('ember-koi'), 4.62, reader, 99);
-  check('fight sim is deterministic', a === b, a);
+  return world;
 }
-
-console.log('economy: the lantern is reachable, not given');
-{
-  // A competent angler: fishes the right band/bait per zone rotation,
-  // lands what the reader policy lands, sells nightly, upgrades greedily.
-  const rng = makeRng(20261214);
-  const state = newCampaign(20261214);
-  const reader = (f) => f.phase === 'rest' && tensionShare(f) < 0.72;
-  let days = 0;
-  while (!state.won && days < 40) {
-    days++;
-    const zonePlan = [
-      { zoneId: 'shoals', depth: 'mid', baitId: 'shrimp' },
-      { zoneId: 'mangrove', depth: 'surface', baitId: 'lure' },
-      { zoneId: 'deep', depth: 'deep', baitId: 'lure' },
-    ][days % 3];
-    Object.assign(state, zonePlan);
-    while (state.castsLeft > 0) {
-      state.castsLeft--;
-      state.castsToday++;
-      const landingX = state.hotSpots[0].x;
-      const { species, kg } = rollCatch(rng, state, landingX);
-      const fight = startFight(rng, species, kg, state.gear);
-      let outcome = null;
-      for (let t = 0; t < 90 && !outcome; t += 1 / 60) {
-        outcome = stepFight(fight, reader(fight), 1 / 60);
-      }
-      if (outcome === 'landed') bankCatch(state, species, kg, rng() < 0.5);
-    }
-    advanceDay(state, rng);
-    for (const upgrade of UPGRADES) buyUpgrade(state, upgrade.id);
-  }
-  check(`competent angler relights the lantern within 40 days`,
-    state.won, `won on day ${days}, earned ${state.totalEarned}c, caught ${state.caughtTotal}`);
-  check('goal is 2500c', GOAL_COINS === 2500);
-
-  const broke = newCampaign(1);
-  broke.coins = 10;
-  check('cannot buy what you cannot afford', buyUpgrade(broke, 'rod') === false && broke.coins === 10);
-  const seller = newCampaign(2);
-  bankCatch(seller, speciesById('sun-perch'), 0.8, false);
-  const before = creelValue(seller);
-  const sold = sellCreel(seller);
-  check('selling pays the creel value and empties it',
-    sold.fishCoins === before && seller.creel.length === 0);
+function speciesDepthGuess(spot) { return spot.zone === 'deep' ? 'midwater' : 'surface'; }
+function bestBaitGuess(spot) { return spot.zone === 'deep' ? 'glow-worm' : spot.zone === 'channel' ? 'shrimp' : 'crumb'; }
+const seasons = [11, 22, 33].map(simulateSeason);
+for (const [i, w] of seasons.entries()) {
+  const standings = cupStandings(w.cup);
+  console.log(`  season ${i + 1}: coins ${w.coins}c (goal ${LANTERN_GOAL}c), cup you ${w.cup.you} pts, ` +
+    `leader ${standings[0].name} ${standings[0].pts}, almanac ${Object.keys(w.almanac).length}/24`);
 }
+check('economy: goal reachable but not trivial',
+  seasons.every(w => w.coins > 1200) && seasons.some(w => w.coins >= LANTERN_GOAL),
+  `final coins ${seasons.map(w => w.coins).join(', ')}`);
+check('cup is contested', seasons.every(w => w.cup.you > 300),
+  `your cup points ${seasons.map(w => w.cup.you).join(', ')}`);
+// 6. Staged screenshot world reconciles
+const staged = stagedWorld();
+check('staged world consistent',
+  staged.coins === 1184 && staged.creel.length === 9 && staged.cup.you === 1142 &&
+  Object.keys(staged.almanac).length === 17 && staged.trophyPts === trophyCombo,
+  `coins ${staged.coins}c, creel ${staged.creel.length} fish = ${creelValue(staged)}c, ` +
+  `sell total ${staged.coins + creelValue(staged)}c, cup ${staged.cup.you} pts, trophy banner +${staged.trophyPts} pts`);
+check('trophy flag on staged koi', isTrophy(speciesById('ember-koi'), 4.8) &&
+  catchValue(speciesById('ember-koi'), 4.8) === staged.creel[0].value,
+  `koi value ${staged.creel[0].value}c`);
 
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed === 0 ? 0 : 1);
+console.log(failures === 0 ? '\nALL CHECKS PASS' : `\n${failures} FAILURE(S)`);
+process.exit(failures === 0 ? 0 : 1);
