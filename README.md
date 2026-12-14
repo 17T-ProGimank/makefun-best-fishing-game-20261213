@@ -1,67 +1,42 @@
-# TIDELEDGER II — The Ember Shoals at First Light
+# Tideledger III — The Lantern Cup
 
 [![make.fun bounty](https://make.fun/badge/best-fishing-game-20261213-1200.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200)
 [![rank](https://make.fun/badge/best-fishing-game-20261213-1200/17T-ProGimank/makefun-best-fishing-game-20261213/rank.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200)
 [![reward](https://make.fun/badge/best-fishing-game-20261213-1200/17T-ProGimank/makefun-best-fishing-game-20261213/reward.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200)
 
-You keep a lantern boat on three waters — the Ember Shoals at dawn, the
-Mangrove Channel by day, the Moonlit Deep by night. Read the surface rings
-where fish gather, the day's weather, the turning tide and the moon; cast
-to a hot spot, strike the instant the bobber dips, then land the fish by
-reading its behaviour — runners, divers, thrashers and calm fish each surge
-differently, and mashing the reel snaps the line. Sell your creel at the
-Lantern Dock, fill the 18-species almanac, complete daily market contracts,
-upgrade rod, line, lures and boat, and earn 2,500 coins to relight the
-great lantern.
+A lantern-boat fishing game for the [make.fun best fishing game bounty](https://make.fun/bounty/best-fishing-game-20261213-1200).
+Fish six named spots across three waters — Ember Shoals at dawn, Mangrove
+Channel by day, Moonlit Deep at night — fill a 24-species almanac, sell your
+creel at the dock, and out-fish three rival anglers in the 12-day Lantern Cup
+to light the 2,500-coin storm lantern.
 
-## Play
+## How to play
 
-```sh
-node serve.ts
-# then open http://localhost:8137/
-```
+- **SPACE** cast · strike on the bite · hold to reel, release when it runs
+- **← →** (or 1–6) choose a named spot — each bends the species mix, trophy
+  odds and bite pace
+- **↑ ↓** depth band (surface / midwater / deep) · **B** cycle bait
+- **L** tide-ledger (almanac + Lantern Cup standings) · **P** dock shop
+- **H** photo mode (clean HUD) · **N** end the day · **M** mute
 
-No build step, no dependencies, no network: plain canvas 2D and WebAudio,
-every fish drawn in code. Progress saves to localStorage.
+Landing a fish is reading it: runners and divers load the line fast,
+thrashers give short safe windows, resting fish let tension fall. Mash the
+reel and the line snaps; read the mood and trophies come aboard. Weather,
+moon phase and tide move bite pace and trophy odds every day, contracts pay
+for named species, and four gear upgrades change the cast, the fight and
+the night. Every catch banks Lantern Cup points — trophies ×2.1, perfect-hook
+combos on top — while Mira the Heron, Old Tam and Pip Quickcast fish their
+own water. The cup is decided on day 12.
 
-- **← →** aim at the rings · **hold/release SPACE** charge and cast
-- **SPACE** strike on the **!** (early = perfect hook, builds a combo)
-- **hold SPACE** reel · **release** ease the line during a surge
-- **B** bait · **Q/E** depth band · **1/2/3** zone
-- **L** tideledger (almanac, contracts, the day's worth) · **P** dock shop
-- **V** sell creel (in shop) · **N** end the day
-
-## What's in the water
-
-- 18 species with distinct silhouettes — whiskered Ember Koi, toothed
-  Mangrove Pike, ribbon eels, a Moon Ray, a spiked puffer, lanternfish with
-  lit lures, and the Lantern Leviathan — each with zone, depth, bait,
-  weight range, price and fight behaviour.
-- Weather per day (calm / rain / wind: bite rate, cast drift, rarity),
-  an 8-phase moon that lifts the Deep's rare fish at full moon, and tides
-  that turn every 3 casts and move the feeding depth band.
-- Hot spots you read from surface rings, rising bubbles and a circling
-  bird; they drift and re-form.
-- Perfect-hook combo streaks (+10% value each, capped +50%), trophy fish
-  (+50%), daily contracts, a trophy photo card on every landing, and four
-  3-level upgrades.
-- Deterministic screenshot staging: `?shot=cover|bite|ledger|shop&seed=20261214`.
-
-## Verify
+## Run it
 
 ```sh
-node tools/selftest.mjs   # 23 checks: species, bite weights, fight sim, economy
-node main.ts              # writes game/, screenshots/, dossier.json to $MAKEFUN_OUTPUT_DIR or /output
+node serve.ts          # http://localhost:8080
+node tools/selftest.mjs
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
 
-Source is split one job per file under `game/src/` — `species-data`,
-`weather-and-tides`, `world-state`, `fish-fight`, `render-scene`,
-`render-fish`, `hud-panels`, `input-controls`, `audio-synth`,
-`shot-staging`, `main`. Design numbers and balance evidence are in
-`methodology.md`. MIT licensed.
+Plain canvas 2D + WebAudio, no assets, no network. Deterministic screenshot
+staging via `?shot=cover|bite|ledger|shop&seed=3`.
 
----
-
-Built for the [make.fun fishing bounty](https://make.fun/bounty/best-fishing-game-20261213-1200).
-Optional: earn referral rewards, a second way to make money —
-join make.fun with referral code `m4psg5rh`: https://make.fun/r/m4psg5rh
+Made with make.fun — join with my referral: https://make.fun/r/m4psg5rh

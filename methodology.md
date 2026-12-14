@@ -1,74 +1,59 @@
-# Methodology — TIDELEDGER II
+# Methodology — Tideledger III (round 3)
 
-Round 2 is a measured iteration on round 1's TIDELEDGER (same lantern boat,
-three zones, ledger/contracts/shop, 2,500c lantern goal), rebuilt fresh.
-Round 1 ranked #2,428/9,613: its screenshots were HUD-heavy, fish were
-small flat shapes, and text died at contact-sheet size. Round 2 keeps the
-game and fixes the reading of it.
+Round 2 (TIDELEDGER II) ranked #868/10,817. Round 3 is a measured iteration
+on the same game, not a pivot: same lantern boat, three zones, depth bands,
+bait, weather/moon/tide, fight behaviours, contracts, almanac, dock shop and
+the 2,500c lantern goal. What changed, aimed at round 2's visible weaknesses:
 
-## What changed and why
+- **Six named spots** (First-Light Reef, Cinder Flats, Prop-Root Maze, Heron
+  Bend, Lantern Fall, Crescent Trench), selectable, each with real modifiers
+  to species mix, trophy chance and bite pace, shown as a spot-map strip.
+- **The Lantern Cup**: three rival anglers bank points daily; standings live
+  in the ledger; trophies ×2.1 and perfect-hook combos weigh most; decided
+  day 12.
+- **24 species** (8 per zone), each with a distinct silhouette recipe
+  (koi patches, pike jaw, ray wings, squid tentacles, lanternfish glow…).
+- **Feel**: curved line (sag when slack, taut arc + shiver under load), rod
+  bend, splash particles, fish shadow/reflection, angler with face and scarf.
+- **Clean-HUD photo mode (H)** for the cover: one leaping trophy, one compact
+  banner, one tension gauge; the other frames carry the full game in large
+  type (labelled depth bands, ledger, shop).
 
-- **Cover first.** The cover is now one hero moment — a trophy Ember Koi
-  leaping toward the boat on a taut line, splash droplets, dawn sun disc,
-  layered hills — with a single banner (`TROPHY Ember Koi 4.62kg`,
-  `+180c in the creel · combo ×3 · contract done!`) and one large tension
-  bar. Contracts moved off the cover into the ledger shot.
-- **Fish are species, not shapes.** 18 species (3 new: Reef Bass, Spotted
-  Puffer, Comet Trout) drawn by family silhouette: koi whiskers + fan tail
-  + ember patches, pike duck-bill jaw with teeth, catfish double whiskers,
-  eel ribbon, ray diamond with moon spots, puffer spikes, lanternfish lit
-  lure and needle teeth, sturgeon scutes. Gradient bodies, scale arcs,
-  eye highlights.
-- **The water shows the decisions.** Depth bands (surface/mid/deep) are
-  labelled underwater with species-coloured fish cruising their band and
-  name labels; the lure hangs at the chosen depth on a dashed leader.
-- **New depth, all mechanical:** daily weather (calm 50% / rain 28% /
-  wind 22% — bite rate ×1.35 in rain, cast drift in wind, rarity up in
-  both), an 8-phase moon (full moon multiplies the Deep's rare weights
-  ×1.9), tides turning every 3 casts (feeding band ×2.0 weight),
-  "reading the water" hot spots (expanding rings + bubbles + circling
-  bird, drifting), fight behaviours with on-screen tells (runner / diver /
-  thrasher / calm, 0.45s surge warning), perfect-hook combo (+10%/streak,
-  cap +50%), trophy photo card per landing.
-- **HUD legibility:** one status row, one chip row, one prompt line;
-  panels only when opened. Minimum HUD type 15px at 1280×720, most 19–30px.
+## Screenshot reconciliation (one staged day-7 world, `shot-staging.js`)
 
-## Numbers, reconciled to code (`node tools/selftest.mjs`, 23/23 pass)
+All four frames share the same state, computed by the game's own functions:
+Day 7/12 · coins 1,184c of the 2,500c goal · creel 9 fish worth **273c**
+(sell total 1,184 + 273 = **1,457c**, as the shop shows) · Lantern Cup
+**1,142 pts**, 2nd behind Mira the Heron (1,258), ahead of Old Tam (1,021)
+and Pip Quickcast (896) · almanac **17/24** · best combo ×4 · contract Reef
+Drum 78c · carbon rod owned. The cover trophy (Ember Koi 4.8kg, combo ×3)
+banks **+61 cup pts** by `cupPointsForCatch` and is worth 90c in the creel;
+it heads the ledger's catch log. Cup pace (~160 pts/day) and coin pace match
+the season simulation below, so the staged day is one the game can produce.
 
-- Bite weights multiply: right depth ×2.5 (wrong ×0.42), right bait ×1.9
-  (wrong ×0.6), tide band ×2.0, rare tail (base weight ≤9) further scaled
-  by weather rarity, moon and hot spot (1 + 1.6·hotness). Measured: Ember
-  Koi is 11.4% of bites fished right in dead water, 18.2% on a hot spot,
-  0.2% fished wrong — choices matter by >50×.
-- Value: `kg × coinsPerKg`, trophy (≥ trophyKg) ×1.5. The cover fish:
-  4.62kg × 26c/kg × 1.5 = 180c, exactly the banner and creel entry.
-  Creel in shots: 5 fish, 304c; contracts +75c done, lantern fund
-  1240/2500 — all consistent across the four screenshots.
-- Fight sim (same `stepFight` in game and test): a reader policy (reel
-  only at rest, ease above 72% tension) lands 40/40 against Ember Koi,
-  Mangrove Pike, Moon Ray and Lantern Leviathan at mid weight; a masher
-  (always reel) lands 0/40; never reeling escapes on slack. Deterministic
-  per seed.
-- Economy sim (competent angler: right zone/depth/bait rotation, hot-spot
-  casts, reader fights, nightly sell, greedy upgrades): relights the
-  lantern on day 5 having caught 66 fish and earned 3,521c. That is an
-  optimal-play bound — missed strikes, snapped lines and imperfect casts
-  push a human run to roughly day 8–12. 12 casts/day base, +2 per boat
-  level; upgrades 90–640c across 3 levels each.
-- Weather mix over 4,000 rolls: calm 1,997 / rain 1,195 / wind 808.
+## Measured checks (`node tools/selftest.mjs`, all pass)
 
-## Screenshots
-
-Real renders of the game, staged deterministically via
-`?shot=cover|bite|ledger|shop&seed=20261214` (`game/src/shot-staging.js`),
-1280×720 JPEG quality 82, 107–135 KiB each: (1) hero koi leap + tension,
-(2) rainy mangrove bite moment with labelled fish in every band,
-(3) ledger almanac/contracts/day's worth, (4) dock shop under a full moon
-(day 12) with sell total. No mock-ups; the live render path draws them.
+- 24 species, 6 spots, 8 species per zone.
+- Spot favour bends the mix (4,000 seeded picks): Ember Koi share **33.5%**
+  at First-Light Reef vs **5.3%** at Cinder Flats; Crescent Shark **53.6%**
+  at Crescent Trench vs **26.1%** at Lantern Fall.
+- Bite pace: avg wait **1.96s** Cinder Flats vs **4.87s** Crescent Trench;
+  trophy chance **23%** trench vs **5%** flats.
+- Cup maths: plain catch 11 pts; trophy koi at combo ×3 = 61 pts. Rivals
+  bank ~1,375–1,843 pts over 12 days.
+- Fight reading vs mashing: reader lands Channel Tarpon 5kg in 21.6s,
+  Abyssal Ling 12.2s, Ember Koi 7.7s, Crescent Shark 9kg 36.3s; the masher
+  snaps the line in 0.4–0.7s on every one. Calm Cinder Perch lands in 4.9s.
+- Economy, three seeded 12-day seasons (10 casts/day, reader policy, spot
+  rotation): final coins **3,271c / 3,217c / 3,003c** against the 2,500c
+  goal — reachable with good play, not automatic; your cup points
+  2,187 / 2,254 / 2,210 against Mira's ~1,843 pace; almanac 15–19/24.
 
 ## Structure
 
-One job per file, named for it: `rng`, `species-data`, `weather-and-tides`,
-`world-state` (campaign/economy), `fish-fight` (pure sim), `render-scene`,
-`render-fish`, `hud-panels`, `input-controls`, `audio-synth`,
-`shot-staging`, `main`. Pure modules are imported by `tools/selftest.mjs`.
+One job per file under `game/src/`: `rng`, `species-data`, `spot-map`,
+`lantern-cup`, `weather-and-tides`, `world-state`, `fish-fight`,
+`line-and-rod`, `render-fish`, `render-scene`, `hud-panels`,
+`input-controls`, `audio-synth`, `shot-staging`, `main`. Pure modules are
+imported directly by `tools/selftest.mjs`. Screenshots are real headless
+renders of `?shot=cover|bite|ledger|shop&seed=3` at 1280×720.
