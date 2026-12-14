@@ -1,118 +1,70 @@
-// fish-fight.js — the catch is a reading exercise, not a mash.
-// Pure simulation: stepFight(fight, reeling, dt) advances tension, stamina
-// and distance. Hold to reel: the fish comes closer and tires, but tension
-// climbs — violently during a surge. Release to bleed tension while the
-// fish rests or runs. Snap the line (tension 100) or let it reach slack
-// water for too long and it is gone. Each behaviour surges differently:
-//
-//   runner    long, telegraphed surges; ease off and let it run
-//   diver     short deep dives; tension spikes fastest of all
-//   thrasher  rapid short bursts; feather the reel between them
-//   calm      gentle pulls; a breather fish
-//
-// The same step function drives the game and the self-test's replayed
-// fights, so balance numbers here are the numbers in methodology.md.
-
-import { clamp } from './rng.js';
-
-const SURGE_PLANS = {
-  calm: { rest: [1.6, 2.6], surge: [0.5, 0.9], power: 0.55 },
-  runner: { rest: [1.1, 1.9], surge: [1.4, 2.2], power: 1.15 },
-  diver: { rest: [1.3, 2.1], surge: [0.7, 1.1], power: 1.45 },
-  thrasher: { rest: [0.55, 1.0], surge: [0.35, 0.6], power: 1.25 },
+// fish-fight.js — landing a fish is reading it, not mashing reel. Each
+// behaviour cycles through moods: RUNNING (reeling spikes tension — ease
+// off), RESTING (reel hard), DIVING (give line or the hook tears),
+// THRASHING (short safe windows). Tension past the red snaps the line.
+export const MOODS = { run:'RUNNING', rest:'RESTING', dive:'DIVING', thrash:'THRASHING', calm:'STEADY' };
+const PATTERNS = {
+  calm:     [['calm', 2.6], ['rest', 1.6]],
+  runner:   [['run', 1.5], ['rest', 1.3], ['run', 1.1], ['rest', 1.7]],
+  diver:    [['dive', 1.4], ['rest', 1.2], ['calm', 1.0], ['dive', 1.0], ['rest', 1.6]],
+  thrasher: [['thrash', 0.9], ['rest', 0.9], ['thrash', 0.7], ['rest', 1.4]],
 };
-
-/**
- * Start a fight. strength scales with weight; gear levels soften it.
- * distance is metres of line out; stamina is the fish's will to run.
- */
-export function startFight(rng, species, kg, gear) {
-  const plan = SURGE_PLANS[species.behaviour] || SURGE_PLANS.calm;
+export function startFight(species, kg, gear = {}) {
+  const power = 0.55 + species.rarity * 0.13 + Math.min(0.7, kg * 0.09);
   return {
-    species, kg, behaviour: species.behaviour,
-    distance: 26 + kg * 3.2,
-    stamina: 42 + kg * 16,
-    maxStamina: 42 + kg * 16,
-    tension: 34,
-    slackTime: 0,
-    phase: 'rest', // 'rest' | 'surge' | 'warn'
-    phaseLeft: plan.rest[0] + rng() * (plan.rest[1] - plan.rest[0]),
-    warnLeft: 0,
-    surgePower: plan.power,
-    reelSpeed: 3.4 * (1 + 0.18 * gear.rod),
-    lineLimit: 100 * (1 + 0.22 * gear.line),
-    outcome: null, // 'landed' | 'snapped' | 'escaped'
-    rng,
+    species, kg, power,
+    distance: 20 + power * 17,       // metres of line to win back
+    tension: 0.32, moodIndex: 0, moodTime: 0, time: 0,
+    reelPower: gear.reel ?? 1, lineStrength: gear.line ?? 1,
+    perfect: true, done: null,       // done: 'landed' | 'snapped' | 'escaped'
   };
 }
-
-function nextPhase(fight) {
-  const plan = SURGE_PLANS[fight.behaviour] || SURGE_PLANS.calm;
-  const tired = 1 - fight.stamina / fight.maxStamina;
-  if (fight.phase === 'surge') {
-    fight.phase = 'rest';
-    // A tired fish rests longer and surges weaker: the fight tilts to you.
-    fight.phaseLeft = (plan.rest[0] + fight.rng() * (plan.rest[1] - plan.rest[0])) * (1 + tired * 0.8);
-  } else {
-    fight.phase = 'warn';
-    fight.warnLeft = 0.45; // the tell: line sings, fish turns — read it
-    fight.phaseLeft = (plan.surge[0] + fight.rng() * (plan.surge[1] - plan.surge[0])) * (1 - tired * 0.35);
-  }
+export function currentMood(fight) {
+  const pattern = PATTERNS[fight.species.fight] || PATTERNS.calm;
+  return pattern[fight.moodIndex % pattern.length][0];
 }
-
-/**
- * Advance the fight dt seconds. reeling is whether the player holds.
- * Returns the outcome when the fight ends, else null.
- */
-export function stepFight(fight, reeling, dt) {
-  if (fight.outcome) return fight.outcome;
-  const tired = 1 - fight.stamina / fight.maxStamina;
-  const surge = fight.phase === 'surge' ? fight.surgePower * (1 - tired * 0.45) : 0;
-
-  // Phase clock: warn (the tell) -> surge -> rest -> warn …
-  if (fight.phase === 'warn') {
-    fight.warnLeft -= dt;
-    if (fight.warnLeft <= 0) fight.phase = 'surge';
-  } else {
-    fight.phaseLeft -= dt;
-    if (fight.phaseLeft <= 0) nextPhase(fight);
+// Advance one step. input: { reeling:boolean }. Returns events for sound/UI.
+export function stepFight(fight, dt, input) {
+  if (fight.done) return [];
+  const events = [];
+  fight.time += dt; fight.moodTime += dt;
+  const pattern = PATTERNS[fight.species.fight] || PATTERNS.calm;
+  const [mood, moodLength] = pattern[fight.moodIndex % pattern.length];
+  if (fight.moodTime >= moodLength) {
+    fight.moodTime = 0; fight.moodIndex++;
+    events.push('mood:' + currentMood(fight));
   }
-
+  const reeling = !!input.reeling;
+  // Tension rate while reeling, per mood: resting fish let the line relax,
+  // running/diving fish load it fast. Reading the mood is the whole game.
+  const strain = { run: 0.78, dive: 0.62, thrash: 0.64, calm: 0.03, rest: -0.34 }[mood];
   if (reeling) {
-    // Reeling gains line and drains stamina; against a surge it also
-    // loads the line hard. That trade is the whole decision.
-    const gain = fight.reelSpeed * (fight.phase === 'surge' ? 0.25 : 1);
-    fight.distance = Math.max(0, fight.distance - gain * dt);
-    fight.stamina = Math.max(0, fight.stamina - (7.5 + fight.kg) * dt);
-    fight.tension += (16 + surge * 46) * dt;
-    fight.slackTime = 0;
+    fight.tension += dt * strain * fight.power / fight.lineStrength;
+    const gain = mood === 'rest' ? 9.5 : mood === 'calm' ? 6.2 : mood === 'thrash' ? 2.1 : 0.8;
+    fight.distance -= dt * gain * fight.reelPower;
+    if (mood === 'run' || mood === 'dive') fight.perfect = false;
   } else {
-    // Easing off bleeds tension; a surging fish takes line back.
-    fight.tension -= 30 * dt;
-    if (fight.phase === 'surge') {
-      fight.distance += 2.6 * surge * dt;
-      fight.stamina = Math.max(0, fight.stamina - 2.2 * dt);
-    } else {
-      fight.stamina = Math.min(fight.maxStamina, fight.stamina + 1.1 * dt);
-    }
-    if (fight.tension < 6) fight.slackTime += dt;
-    else fight.slackTime = Math.max(0, fight.slackTime - dt);
+    fight.tension -= dt * 0.55;
+    if (mood === 'run') fight.distance += dt * 3.4 * fight.power;
+    if (mood === 'dive') fight.distance += dt * 2.0 * fight.power;
   }
-
-  fight.tension = clamp(fight.tension, 0, fight.lineLimit + 40);
-
-  if (fight.tension >= fight.lineLimit) fight.outcome = 'snapped';
-  else if (fight.slackTime > 2.4) fight.outcome = 'escaped';
-  else if (fight.distance <= 0.4 || fight.stamina <= 0) fight.outcome = 'landed';
-  return fight.outcome;
+  fight.tension = Math.max(0.02, fight.tension);
+  fight.distance = Math.min(70, fight.distance);
+  if (fight.tension >= 1) { fight.done = 'snapped'; events.push('snapped'); }
+  else if (fight.distance <= 0) { fight.done = 'landed'; events.push('landed'); }
+  else if (fight.time > 75) { fight.done = 'escaped'; events.push('escaped'); }
+  return events;
 }
-
-/** Tension as a 0..1 share of what the line can hold (for the HUD bar). */
-export function tensionShare(fight) {
-  return clamp(fight.tension / fight.lineLimit, 0, 1);
-}
-
-/** Is the fish about to surge? The HUD flashes the behaviour tell. */
-export function surgeWarning(fight) {
-  return fight.phase === 'warn';
+// Headless policy used by the selftest: a reader reels only in safe moods,
+// a masher never lets go. The gap between them is the game's skill test.
+export function simulateFight(species, kg, policy, gear = {}) {
+  const fight = startFight(species, kg, gear);
+  let guard = 0;
+  while (!fight.done && guard++ < 20000) {
+    const mood = currentMood(fight);
+    const reeling = policy === 'masher' ? true
+      : (mood === 'rest' || mood === 'calm' || (mood === 'thrash' && fight.tension < 0.55));
+    stepFight(fight, 1 / 30, { reeling });
+  }
+  return fight;
 }

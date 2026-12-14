@@ -1,57 +1,40 @@
-// input-controls.js — keyboard and mouse, translated into game verbs.
-// main.js supplies handlers; this file only knows keys. Holding SPACE (or
-// the mouse) is the one continuous verb: charge the cast, then reel.
-
-export function bindInput(handlers) {
-  const held = new Set();
-
-  function press(action) {
-    if (handlers[action]) handlers[action]();
-  }
-
-  window.addEventListener('keydown', (event) => {
-    const key = event.key.toLowerCase();
-    if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
-      event.preventDefault();
+// input-controls.js — keyboard + pointer, translated into game intents.
+// Space casts / strikes / reels (hold), arrows pick spot and depth,
+// B cycles bait, L ledger, P dock shop, H photo mode (clean HUD),
+// N ends the day, M mutes. Pointer: press = space, tap spots to travel.
+export function bindControls(canvas, handlers) {
+  const held = { space: false };
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat && e.code !== 'Space') return;
+    switch (e.code) {
+      case 'Space': e.preventDefault(); if (!held.space) { held.space = true; handlers.press(); } break;
+      case 'ArrowLeft': handlers.moveSpot(-1); break;
+      case 'ArrowRight': handlers.moveSpot(1); break;
+      case 'ArrowUp': handlers.moveDepth(-1); break;
+      case 'ArrowDown': handlers.moveDepth(1); break;
+      case 'KeyB': handlers.cycleBait(); break;
+      case 'KeyL': handlers.toggleLedger(); break;
+      case 'KeyP': handlers.toggleShop(); break;
+      case 'KeyH': handlers.togglePhoto(); break;
+      case 'KeyN': handlers.endDay(); break;
+      case 'KeyM': handlers.toggleMute(); break;
+      case 'Enter': handlers.confirm(); break;
+      case 'Digit1': case 'Digit2': case 'Digit3':
+      case 'Digit4': case 'Digit5': case 'Digit6':
+        handlers.number(Number(e.code.slice(5))); break;
     }
-    if (event.repeat) return;
-    held.add(key);
-    if (key === ' ') press('holdStart');
-    else if (key === 'b') press('cycleBait');
-    else if (key === 'q') press('depthUp');
-    else if (key === 'e') press('depthDown');
-    else if (key === '1') press('zone0');
-    else if (key === '2') press('zone1');
-    else if (key === '3') press('zone2');
-    else if (key === 'l') press('toggleLedger');
-    else if (key === 'p') press('toggleShop');
-    else if (key === 'v') press('sellCreel');
-    else if (key === 'n') press('endDay');
-    else if (key === 'm') press('toggleMute');
-    else if (key === 'escape') press('closePanels');
-    else if (key === 'arrowleft' || key === 'a') press('aimLeft');
-    else if (key === 'arrowright' || key === 'd') press('aimRight');
-    else if (key === 'arrowup' || key === 'w') press('menuUp');
-    else if (key === 'arrowdown' || key === 's') press('menuDown');
-    else if (key === 'enter') press('confirm');
   });
-
-  window.addEventListener('keyup', (event) => {
-    const key = event.key.toLowerCase();
-    held.delete(key);
-    if (key === ' ') press('holdEnd');
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space') { held.space = false; handlers.release(); }
   });
-
-  window.addEventListener('pointerdown', () => press('holdStart'));
-  window.addEventListener('pointerup', () => press('holdEnd'));
-
-  return {
-    isHeld: (key) => held.has(key),
-    aimDirection() {
-      let dir = 0;
-      if (held.has('arrowleft') || held.has('a')) dir -= 1;
-      if (held.has('arrowright') || held.has('d')) dir += 1;
-      return dir;
-    },
-  };
+  canvas.addEventListener('pointerdown', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width, y = (e.clientY - rect.top) / rect.height;
+    if (y > 0.9) handlers.number(Math.min(6, Math.floor(x * 6) + 1));
+    else if (!held.space) { held.space = true; handlers.press(); }
+  });
+  window.addEventListener('pointerup', () => {
+    if (held.space) { held.space = false; handlers.release(); }
+  });
+  return held;
 }
